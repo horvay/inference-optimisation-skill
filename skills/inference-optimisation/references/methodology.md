@@ -23,6 +23,7 @@ Most "wins" and "regressions" in inference tuning are measurement errors. In eve
 - **When comparing engines,** run them on the same card on the same day, back to back. Accept "B is faster" only if a bootstrap 95% CI of median(B)/median(A) is above 1.0.
 - Discard cold first runs and the first boot after a JIT cache miss (36 vs 90 tok/s on one vLLM boot).
 - Microbenchmarks need interleaved min-of-N timing; clock ramp-up made one kernel look 2.5× slower than it was.
+- For large kernel or architectural changes (>5% expected gain), run a short directional check against a saved baseline first to screen out regressions before full interleaved sweeps.
 
 ## Speculative decoding specifics
 
@@ -40,6 +41,7 @@ Most "wins" and "regressions" in inference tuning are measurement errors. In eve
 ## Output sanity
 
 - Flag looping output (repeated shingles), failed requests, an idle GPU (<60% busy in the window), prefill inside the decode window, and KV-bound admission. A 117 tok/s "record" was a model emitting a numbered list in a loop.
+- For W8A8 quantized autoregressive audio or multimodal models, free-running greedy output can diverge on a single 1-ULP int8 rounding boundary. Teacher-force identical codes and check logit `rel RMS`, argmax match, and rendered waveform correlation against the unfused baseline.
 
 ## Memory
 

@@ -48,10 +48,11 @@ These were found the hard way. Versions matter; re-check on newer releases.
 
 ## Hardware
 
-- **Intel Xe (Arc), PyTorch XPU:**
+- **Intel Xe (Arc), PyTorch XPU and SYCL/ESIMD:**
   - `torch.topk` segfaulted on wide inputs (above about 2–8K). Use staged top-k or Gumbel-max with `multinomial`.
   - Split-K partial stores need uncached stores plus a clean fence on Xe3.
   - `UR_RESULT_ERROR_OUT_OF_RESOURCES` means too-large or piecewise graphs.
+  - For DPC++/VC `-vc-codegen` GRF traps, `compute-runtime` NEO slab fragmentation, 64-bit division `f64` codegen, and oneDNN/USM issues, read `references/intel-sycl-esimd.md`.
 - **Intel integrated GPUs and other unified-memory devices:** GPU memory is invisible to cgroups; see `methodology.md`. Battery and power profiles move results 8–10%.
 - **Apple silicon:** bandwidth-poor chips (base M-series) lose with deep speculation. The GPU wired-memory limit (`iogpu.wired_limit_mb`) caps usable memory.
 - **NVIDIA Ampere has no FP8 units;** INT4 (AWQ/GPTQ/EXL) wins when bandwidth-bound.

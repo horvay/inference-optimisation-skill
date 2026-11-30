@@ -44,6 +44,7 @@ The numbers come from real hill-climbs (see the README's results). Use them as p
 - **[G] KV cache dtype is a trade.**
   - FP8 KV halves memory, but halved attention throughput on one flash-attention kernel (39 vs 69–74 TFLOPS). Dequantizing blocks to fp16 with an LSE merge recovered it: 128K prefill 760 → 1,059 tok/s.
   - On a model with KV in only 16 of 64 layers, q8_0 KV went from 45.4 to 27.0 tok/s on llama.cpp.
+  - On Gemma 4 (`glm.cpp`, B70), int8 full-layer KV (`G4_KV8=1`) fit all 83,968 x 3 games in 30.09 GiB instead of truncating to 65,213 x 3, matched 64/64 greedy tokens, and cost 0.06 ms/step at 4K (0.91 ms at 32K). Pairing `G4_DRAFT_MAX=6` and fused `HadInGeluKernel` lifted spec decode from 46.38 to 49.75 tok/s.
 
 ## Concurrency and memory
 
@@ -64,6 +65,7 @@ The numbers come from real hill-climbs (see the README's results). Use them as p
   - B390: 1,024 → 4,096 combined with INT8 GEMMs was +50% at 32K.
 - **[G] Swap in a faster attention library before writing one.**
   - oneDNN fused SDPA: +7–18% over FA2 at 4K–254K.
+  - Enabling unmasked oneDNN SDPA (`mask == nullptr`) in `ggml-sycl` took Krea2 1024x1024 from 3.69 to 1.32 s/step (2.80x).
   - A hand-written flash attention reached only 48 vs 61 TFLOPS.
 - **[G] Int8/fp8 prefill GEMMs, a labelled lossy trade.** In a Hadamard-rotated domain, per-row scales suffice. All linears ran 1.89× faster with NLL +0.17% and top-1 agreement 97.2%; decode stayed bit-exact. Prefill is often compute bound, so this pays.
 - **[G] Grouped MoE GEMMs: avoid padding cliffs and reuse decoded weights.**
@@ -74,13 +76,15 @@ The numbers come from real hill-climbs (see the README's results). Use them as p
 
 ## Kernel work (after config levers plateau)
 
+- For Intel DPC++, SYCL, ESIMD, oneDNN, and Level Zero binary audits, GRF flags, USM fragmentation, and Xe2 kernel patterns, see `references/intel-sycl-esimd.md`.
 - Write a bit-exact or tight-tolerance test against the old kernel at every row count M you serve.
   - A "−4%" kernel once produced wrong outputs that a two-path test missed.
   - A 4-level lossless check: weights bit-identical → each layer vs fp64 → graph vs eager → model KL.
 - Read the ISA. On B70, stride-3 register regions turned into per-element moves; making them planar took the LM head from 4.05 to 1.72 ms.
 - Check memory-model fences on new GPU generations. Split-K partial stores on Xe3 needed L1-uncached stores plus a cache-clean fence. Without them, results were silently wrong at some M.
 - Measured and rejected on Intel Xe (try with care elsewhere):
-  - fused single-kernel linear (serialized tail);
+  - fused single-kernel linear (serialized tail; confirmed again on B70 `GLM_EXL3_FUSED=1` at +0.43 ms/step);
+  - DPAS FlashAttention `KB=64` and `KB=128` tiles on Xe2 (`xpu_moss_fa` dropped from 171.5 TOPS at `KB=32` to 126 and 107 TOPS from L1 overflow);
   - software pipelining or prefetch (register spills, M=16 39 → 86 ms);
   - lookup-table codebooks (4× slower than ALU decode);
   - LSC prefetch (noise);

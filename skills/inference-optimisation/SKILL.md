@@ -1,17 +1,15 @@
 ---
 name: inference-optimisation
 description: >
-  Hill-climb the serving speed of a local LLM on any hardware (NVIDIA, AMD, Intel,
-  Apple, unified-memory laptops, multi-GPU) and any quantization (GGUF, EXL2/EXL3,
-  AWQ/GPTQ, FP8, MLX, BF16): single-user and concurrent decode tok/s, speculative
-  decoding, prefill tok/s, KV cache size, startup time and TTFT, under a memory cap
-  and with full-context stability. Computes the theoretical ceiling first, runs
-  noise-controlled A/B experiments, keeps a ledger, and qualifies the winner before
-  publishing it. Use when asked to optimise, tune, speed up, benchmark or hill-climb
-  a model server (vLLM, SGLang, llama.cpp, ExLlama/TabbyAPI, MLX, TensorRT-LLM...),
-  to find the maximum possible tok/s on a machine, or to publish a tuned recipe.
+  Optimise local LLM, diffusion, video, audio, and 3D inference engines on any GPU
+  (NVIDIA, AMD, Intel Xe/Arc, Apple, multi-GPU) and quantization (GGUF, EXL2/EXL3,
+  AWQ/GPTQ, FP8, INT8, MLX, BF16): decode/prefill tok/s, speculative decoding, KV
+  cache fit, startup/TTFT, and C++/SYCL/ESIMD/oneDNN kernel and binary audits under
+  a memory cap. Computes ceilings, runs controlled or fast directional checks, keeps
+  a ledger, and qualifies winners before deploy.
   Triggers: hill climb, tok/s, decode speed, prefill speed, MTP, EAGLE, draft model,
-  speculative decoding, KV cache, TTFT, startup time, theoretical maximum.
+  speculative decoding, KV cache, TTFT, startup time, theoretical maximum, register
+  spills, SYCL/ESIMD/oneDNN kernel audit.
 ---
 
 # Inference optimisation (hill-climbing a model server)
@@ -32,6 +30,7 @@ Detailed references, read when needed:
 - `references/methodology.md`: measurement pitfalls and statistics.
 - `references/levers.md`: levers by area, ordered by typical payoff, with measured evidence.
 - `references/gotchas.md`: engine- and hardware-specific traps.
+- `references/intel-sycl-esimd.md`: Intel DPC++/SYCL, ESIMD, oneDNN, and Level Zero binary audits, GRF/compiler flags, USM fragmentation, and Xe2 kernel rules. Read when auditing or editing C++/SYCL/ESIMD/ggml-sycl/oneDNN engines on Intel Xe/Arc.
 - `references/publishing.md`: qualification gates, pinning, poster and report.
 - `scripts/`: an engine-agnostic harness. It has a bench, ceiling calculator, memory watchdog, serialized queue and ledger.
 
@@ -131,7 +130,7 @@ Cheapest first; see `references/levers.md` for evidence.
    - Use int8/fp8 prefill GEMMs as a labelled quality trade.
    - Avoid padding cliffs in grouped MoE GEMMs.
 6. **Kernel thread and tile sizes:** defaults are often tuned for a bigger card.
-7. **Kernel work:** profile, read the ISA, fix the dominant kernel. Do this only after config levers plateau.
+7. **Kernel work:** audit the compiled binary for register spills, GRF mode, and 64-bit divisions (`references/intel-sycl-esimd.md` on Intel), then profile, read the ISA, and fix the dominant kernel. Do this only after config levers plateau.
 
 ### When a lever fails
 
