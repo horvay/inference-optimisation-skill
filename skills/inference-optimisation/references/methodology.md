@@ -42,12 +42,15 @@ Most "wins" and "regressions" in inference tuning are measurement errors. In eve
 
 - Flag looping output (repeated shingles), failed requests, an idle GPU (<60% busy in the window), prefill inside the decode window, and KV-bound admission. A 117 tok/s "record" was a model emitting a numbered list in a loop.
 - For W8A8 quantized autoregressive audio or multimodal models, free-running greedy output can diverge on a single 1-ULP int8 rounding boundary. Teacher-force identical codes and check logit `rel RMS`, argmax match, and rendered waveform correlation against the unfused baseline.
+- For non-deterministic image, video, or audio models, compare two identical baseline renders first (PSNR, SSIM, audio SNR) to set the run-to-run noise floor, then require optimized outputs to stay inside it.
+- For lossy fast kernels like INT8 attention, self-check a 256-row slice against exact bf16 on the first call per sequence length and fall back automatically if `rel RMS > 2e-2`.
 
 ## Memory
 
 - On unified memory (Apple, Intel/AMD iGPU, GB10/Spark-class), GPU allocations bypass cgroup accounting. A MemAvailable delta showed 14 GiB where the real footprint was 29.4 GiB.
 - Sum driver residency (Linux DRM: `drm-resident-*` in `/proc/<pid>/fdinfo`, deduplicated by `drm-client-id`) plus cgroup `anon`.
 - Track the peak with a ~1–5 s sampler, and kill the run at the cap.
+- Test scratch pools and allocators near production VRAM fill. Idle-card microbenches miss driver allocation pressure: B70 VAE tiles ran 0.110 s either way on an empty card, but 0.255 s vs 0.111 s (2.3x slower) without a 512 MiB pool cache at 26 GB full.
 
 ## Profiling
 

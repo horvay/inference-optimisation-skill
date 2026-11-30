@@ -13,6 +13,7 @@ The numbers come from real hill-climbs (see the README's results). Use them as p
   - Arc B390 / SGLang: 113 s → 43 s.
   - 4× RTX PRO 6000 / vLLM: about 22 min → 7 min on later starts.
 - **[S: vLLM] mmap weight loading ran at about 60 MB/s on some filesystems:** 26 min for 27 GB. `--safetensors-load-strategy eager` brought it down to seconds.
+- **[G] Parallel file-order weight loader with `mincore` and `O_DIRECT`:** defer allocations, then flush with 8 reader threads in file order using double-buffered pinned staging and per-thread queues. Read cached pages (`mincore`) from mmap and cold pages with `O_DIRECT`, plus `MADV_POPULATE_READ` on host embeddings. B70 Qwen3.8-40B cold load 21.7 -> 9.7 s, warm 4.6 -> 3.2 s.
 - **[G] Use one compile worker** (`TORCHINDUCTOR_COMPILE_THREADS=1`) on memory-tight machines. Compile workers held about 6 GiB of transient memory.
 - **[G] TTFT for short prompts is mostly scheduling and one forward pass.** Look at tokenizer, chat-template and sampler overheads before kernels.
 
@@ -35,7 +36,8 @@ The numbers come from real hill-climbs (see the README's results). Use them as p
     - Apple M4: 6.35 → 3.25 tok/s with 3 MTP drafts.
     - llama.cpp MTP on hard prompts: 36.7 vs 45.4 without it.
   - **Verify must use decode-style attention.** Sending k-query verifies to the prefill kernel made step time grow 3.5 ms per 1K tokens of context (47 → 104 ms at 16K). Running each verify row as a decode query: SGLang B70 c1 went 75.7 (vLLM) → 82.6 tok/s.
-  - **Keep sampling on the GPU.** A CPU sampler added about 3 ms per step: +10% c1 on B390 when moved to the GPU.
+  - **Keep sampling on the GPU.** A CPU sampler added about 3 ms per step: +10% c1 on B390 when moved to the GPU. When host sampling parity matters (penalties, min-p, top-p, RNG), use a 1,024-bin GPU histogram to return up to 4,096 floor-window candidates plus Kahan-summed tail mass instead of copying full 248K logits (B70 `glm.cpp`: ~8 ms/step -> near zero, 0/2,884 token diffs).
+  - **Fine-tune the drafter on the target's own outputs** when stock acceptance lags on a domain or merge. Train with full-vocab KL through the exact replay chain and stop chains early when top-2 logit margin drops below threshold.
 - **[G] Use fewer bytes per weight when bandwidth-bound.** Pick a quant format the hardware decodes natively. On an RTX 3090, AWQ-INT4 beat FP8 because Ampere has no FP8 units.
 - **[G] Kernel thread counts and split-K tuned for one card are wrong for another.**
   - B70: 4096 → 1024 threads took code c1 from 48.5 to 56.9.
@@ -57,6 +59,7 @@ The numbers come from real hill-climbs (see the README's results). Use them as p
   - 32K-token turn-2 TTFT: 29 s → 0.95 s.
 - **[G] Memory outside the framework allocator causes OOMs.** Examples: a library scratchpad, a new primitive per shape, allocator fragmentation. Route scratchpads through the allocator, pad shapes to a few buckets, and use `expandable_segments:True`.
 - **[G] Leave headroom.** Over-allocating device memory on Arc livelocked the machine; keep ≥1.5 GB free. vLLM on unified memory checks `gpu_memory_utilization` against free *host* RAM.
+- **[S: Linux / Level Zero] 3-tier MoE offloading (`VRAM -> RAM memfd/udmabuf -> NVMe O_DIRECT`):** when routed experts exceed VRAM, import host `memfd` pages via `udmabuf` for zero-copy GPU reads, prioritize urgent NVMe reads ahead of next-layer prefetch, and double-buffer copy-queue pre-staging to overlap PCIe copies with compute.
 
 ## Prefill
 
@@ -73,6 +76,13 @@ The numbers come from real hill-climbs (see the README's results). Use them as p
   - A 64-row M-block, which halves weight decode per row: +7% end-to-end prefill on B390, bit-exact.
   - An NT=2 tile fix: +22% at c16 on B70.
 - **[G] Profile by stage first.** In one 32K prefill, GEMMs were 40% and already at the int8 ceiling, so further GEMM work was pointless.
+
+## Diffusion, video, audio, and 3D
+
+- **[G] SageAttention-style INT8 attention:** per-token int8 Q/K with K channel-mean removal, fp32 softmax, and u8 P x per-channel int8 V, reusing dead bf16 Q/K buffers for zero extra VRAM. B70 H3 video hit 169 to 171.5 TOPS (1.84x over oneDNN bf16 SDPA; 73-frame steady step 60.3 -> 36.7 s).
+- **[G] In-place strided runtime LoRA:** emit `x A^T` as extra columns of the base GEMM, accumulate `(x A^T) B^T` into the base columns, and read strided in consumers (B70 H3 step 20.45 -> 18.98 s, zero extra peak allocation).
+- **[G] W8A8 Hadamard-rotated (`convrot`) quantization** applies beyond LLM prefill to diffusion, video, music, and 3D linears.
+- **[G] Check CPU postprocessing cache order:** making planes the outer loop in `sd_tensor_merge_2d` cut video VAE tile merge from 40 to 4 ms (10x).
 
 ## Kernel work (after config levers plateau)
 

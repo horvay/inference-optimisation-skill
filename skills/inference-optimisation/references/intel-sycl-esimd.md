@@ -27,7 +27,6 @@ Run `ldd` on every built binary and shared library and verify zero `vulkan`, `to
 - **Load weights directly into their final GPU layout.** Allocating unmerged weight tensors and calling `sycl::free()` during an in-place merge strands ~3 GiB inside Intel `compute-runtime` NEO slabs even when `UR_L0_DISABLE_USM_ALLOCATOR=1` is set. On `glm.cpp`, replacing `merge()` with zero-free interleaved loading fixed an OOM at 28.7 GiB and fit the full 30.55 GiB server cleanly.
 - **Raise tight scratch pool caps and check `UR_L0_DISABLE_USM_ALLOCATOR`.** Raising `ggml-sycl`'s pool cap from 256 to 1,024 MiB cut transient allocations; check env checks so `=0` is not misread as enabled.
 - **Use `sycl::malloc_host` pinned staging and remove mid-step waits.** Pageable H2D/D2H transfers force driver bounce copies and stack-owned vectors risk use-after-free on async `memcpy`. Replacing 10 synchronous `ggml_backend_tensor_set` calls per step in `drama3_batch` with `ggml_backend_tensor_set_async` cut host step overhead 0.30 -> 0.25 ms and lifted generation+decode +7.8%. Removing 3 mid-step `Q().wait()` calls in `xpu_music3` and D2D `.wait()` calls in `concat.cpp` removed idle gaps. Use double-buffered pinned host staging for large `get_tensor` reads.
-- **Check `mincore()` before `O_DIRECT`.** Unconditional `O_DIRECT` bypasses the OS page cache even when weights are warm in RAM; check residency first and use buffered reads on cached pages.
 
 ## oneDNN SYCL runtime
 
